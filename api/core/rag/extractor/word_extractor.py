@@ -10,7 +10,7 @@ import re
 import tempfile
 from contextlib import closing
 from typing import Protocol, override
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from docx import Document as DocxDocument
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -27,6 +27,17 @@ from libs.http_headers import content_type_media_type
 from services.extraction.contracts import ExtractedImage, ImageWriter
 
 logger = logging.getLogger(__name__)
+
+
+def _word_link_target(address: str, anchor: str | None) -> str:
+    """Join a separately stored DOCX web fragment without replacing one already in the URL.
+
+    Missing anchors and non-web addresses leave the relationship target unchanged.
+    """
+    if not anchor or "#" in address or not address.lower().startswith(("https://", "http://")):
+        return address
+    fragment = quote(anchor.removeprefix("#"), safe="/?:@!$&'*,;=+%")
+    return f"{address}#{fragment}" if fragment else address
 
 
 class _DocumentFetcher(Protocol):
@@ -240,8 +251,8 @@ class WordExtractor(BaseExtractor):
                             if target_ref:
                                 parsed_target = urlparse(str(target_ref))
                                 if rel.is_external or parsed_target.scheme in ("http", "https", "mailto"):
-                                    display_text = link_text or str(target_ref)
-                                    link_text = f"[{display_text}]({target_ref})"
+                                    target = _word_link_target(str(target_ref), child.get(qn("w:anchor")))
+                                    link_text = f"[{link_text or target}]({target})"
                     except Exception:
                         logger.exception("Failed to resolve URL for hyperlink with r:id: %s", r_id)
                 if link_text:
@@ -366,7 +377,8 @@ class WordExtractor(BaseExtractor):
                     try:
                         rel = doc.part.rels.get(r_id)
                         if rel and rel.is_external:
-                            link_text = f"[{link_text or rel.target_ref}]({rel.target_ref})"
+                            target = _word_link_target(rel.target_ref, hyperlink_elem.get(qn("w:anchor")))
+                            link_text = f"[{link_text or target}]({target})"
                     except Exception:
                         logger.exception("Failed to resolve URL for hyperlink with r:id: %s", r_id)
 

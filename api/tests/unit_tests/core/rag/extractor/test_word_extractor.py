@@ -774,6 +774,39 @@ def test_parse_docx_covers_drawing_shapes_hyperlink_error_and_table_branch(
     assert any(record.levelno == logging.ERROR for record in caplog.records)
 
 
+@pytest.mark.parametrize(
+    ("address", "anchor", "expected"),
+    [
+        ("https://example.org/manual?v=2", "return policy", "[Guide](https://example.org/manual?v=2#return%20policy)"),
+        ("https://example.org/manual#shipping", "other", "[Guide](https://example.org/manual#shipping)"),
+        ("https://example.org/manual", "cafe%20menu", "[Guide](https://example.org/manual#cafe%20menu)"),
+        ("mailto:support@example.org", "local", "[Guide](mailto:support@example.org)"),
+        ("", "Internal", "Guide"),
+    ],
+)
+def test_word_hyperlink_anchors_in_body_and_table(tmp_path: Path, address: str, anchor: str, expected: str) -> None:
+    """Preserve separately stored web fragments in both DOCX paragraph paths."""
+    doc = Document()
+    body = doc.add_paragraph()
+    cell = doc.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
+    for paragraph in (body, cell):
+        link = OxmlElement("w:hyperlink")
+        if address:
+            link.set(qn("r:id"), doc.part.relate_to(address, RT.HYPERLINK, is_external=True))
+        link.set(qn("w:anchor"), anchor)
+        run = OxmlElement("w:r")
+        text = OxmlElement("w:t")
+        _set_oxml_text(text, "Guide")
+        run.append(text)
+        link.append(run)
+        paragraph._p.append(link)
+
+    path = tmp_path / "guide.docx"
+    doc.save(str(path))
+    [result] = WordExtractor(str(path)).extract()
+    assert result.page_content.splitlines() == [expected, f"| {expected} |", "| --- |"]
+
+
 def test_parse_cell_paragraph_hyperlink_in_table_cell_http() -> None:
     doc = Document()
     table = doc.add_table(rows=1, cols=1)
