@@ -574,3 +574,34 @@ def test_parse_cell_paragraph_hyperlink_in_table_cell(tmp_path: Path, text: str,
     reopened = Document(str(path)).tables[0].cell(0, 0).paragraphs[0]
 
     assert WordExtractor(str(path))._parse_cell_paragraph(reopened, {}) == f"[{text}]({target})"
+
+
+@pytest.mark.parametrize(
+    ("address", "anchor", "expected"),
+    [
+        ("https://example.org/manual?v=2", "return policy", "[Guide](https://example.org/manual?v=2#return%20policy)"),
+        ("https://example.org/manual#shipping", "other", "[Guide](https://example.org/manual#shipping)"),
+        ("https://example.org/manual", "cafe%20menu", "[Guide](https://example.org/manual#cafe%20menu)"),
+        ("mailto:support@example.org", "local", "[Guide](mailto:support@example.org)"),
+        ("", "Internal", "Guide"),
+    ],
+)
+def test_word_hyperlink_anchors_in_body_and_table(tmp_path: Path, address: str, anchor: str, expected: str) -> None:
+    """Preserve separately stored web fragments in both DOCX paragraph paths."""
+    doc = Document()
+    body = doc.add_paragraph()
+    cell = doc.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]
+    relation = ""
+    if address:
+        doc.part.rels.add_relationship(RT.HYPERLINK, address, "rIdGuide", is_external=True)
+        relation = ' r:id="rIdGuide"'
+    for paragraph in (body, cell):
+        _append_xml(
+            paragraph,
+            f'<w:hyperlink{relation} w:anchor="{anchor}"><w:r><w:t>Guide</w:t></w:r></w:hyperlink>',
+        )
+
+    path = tmp_path / "guide.docx"
+    doc.save(str(path))
+    [result] = WordExtractor(str(path)).extract()
+    assert result.page_content.splitlines() == [expected, f"| {expected} |", "| --- |"]
